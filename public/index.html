@@ -7702,6 +7702,10 @@ Object.assign(Dash,{
     H.tab==='team'?await paintTeam():await paintAll()};
    $$('[data-hbt]',m).forEach(b=>b.onclick=()=>{H.tab=b.dataset.hbt;msg('');paint()});
    $('#hbCl',m).onclick=()=>this.modal('');
+   /* while the window stays open the boards follow the students: every half minute the results are fetched again and drawn quietly (never while the teacher is typing in a field) */
+   clearTimeout(H.rt);const tick=async()=>{if(!m.isConnected)return;const ae=document.activeElement;
+    if(!document.hidden&&['cls','team','all','wk'].includes(H.tab)&&!(ae&&m.contains(ae)&&/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName))){const t=H.tab;if(await loadRows()&&m.isConnected&&H.tab===t){H.team={};H.all={};await paint()}}
+    if(m.isConnected)H.rt=setTimeout(tick,30000)};H.rt=setTimeout(tick,30000);
    H.rows=null;paint()})}
 });
 
@@ -7869,7 +7873,7 @@ const Online={
     if(r.status==='old'&&r.snap){   // another device saved in between: both versions are merged (nothing of either is lost) and the merged one is sent
      try{store.load(store.merge(store.snapshot(),JSON.parse(r.snap)));Prof.rehydrate();toast(em('check_mark_button')+' جمعتُ تقدّمك من جهازك ومن حسابك معًا')}catch(e){}
      this.lastSig='';this.again=1}
-    else this.lastSig=sg;
+    else{this.lastSig=sg;if(r.status==='saved'&&typeof Honor!=='undefined')try{Honor.fresh()}catch(e){}}
     this.stat={ok:true,at:Date.now()};if(r.cfg)Ctl.apply(r.cfg);if(r.ce!==undefined&&typeof Cert!=='undefined')Cert.setForced(!!r.ce);if(r.aw&&typeof Awards!=='undefined')Awards.set(r.aw);if(r.wk!==undefined&&typeof Week!=='undefined')Week.set(r.wk);if(typeof WCard!=='undefined')WCard.set(r);if('cr' in r)CR.take(r.cr);if('cx' in r)CR.takeX(r.cx);
     let fin=false;try{fin=Incomplete.list().count===0}catch(e){}
     if(fin&&!a2.fin){a2.fin=1;this.setAcct(a2);toast(em('trophy')+' أكملتَ الرحلة، ووصل تقريرك النهائي إلى معلمك ✓')}
@@ -8202,6 +8206,8 @@ const Honor={
  async loadV(view,force){const a=Online.acct();if(!a)return null;const k=view+(this.hasSeason()?this.mode:'all'),o=this.d[k];
   if(!force&&o&&Date.now()-o.at<60000)return o.r;
   const r=await Online.api('rank',{aid:a.aid,sk:a.sk,view,mode:this.hasSeason()&&this.mode==='season'?'season':'all'});if(!r||!r.ok)return o?o.r:r;r.view=view;this.d[k]={at:Date.now(),r};return r},
+ /* a sync has just carried new points to the server (he solved something, or the teacher opened a planet): forget the old boards and redraw the open one / the small cards and the header button */
+ fresh(){if(!this.on())return;this.d={};clearTimeout(this.ft);this.ft=setTimeout(()=>{if(document.hidden)return;if($('#hnHall')){try{this.draw()}catch(e){}}else this.peek()},700)},
  /* the header button shows the current position */
  paintBtn(){const b=$('#rkBtn');if(!b)return;const on=this.on();b.hidden=!on;if(!on){this.paintMini();return}
   const r=(this.d[this.key()]||{}).r;const s=$('span',b);if(s)s.textContent=this.cOn()&&r&&r.pos?'المركز '+AR(r.pos):'الترتيب';
