@@ -1,9 +1,16 @@
 'use strict';
-const { redis, pipeline, send, body, cfg, eff, same, classRows, rankRows, boardName, seasonBase, BOARD_TOP, deny, hbOf, classData, teamBoard, allBoard, TEAM_BY, ALL_BY, cleanEq } = require('./_lib');
+const { redis, pipeline, send, body, cfg, eff, same, classRows, rankRows, boardName, seasonBase, BOARD_TOP, deny, hbOf, classData, teamBoard, allBoard, TEAM_BY, ALL_BY, cleanEq, memoGet, memoSet } = require('./_lib');
 /* the class honour board a student sees (only when the teacher turned it on): computed from the results the students' pages sent.
    POST {aid, sk, mode:'season'|'all'} → {ok, cls, title, motto, by, mode, season, total, pos, me, near, list[], avg, hall[], hidden}
    POST {aid, sk, view:'team'|'all', mode} → the board of the best class / of every student of every class (only when the teacher turned it on).
    POST {t:1, view:'team'|'all', by?, mode?, min?} with the teacher's token → the same boards in full (every class, every student, whatever their settings), for the dashboard. */
+/* awards and the chosen title/frame of the students on the board: kept for half a minute (they change rarely) */
+async function awEq(keys, teacher) {
+  const out = [], miss = [], pre = 'aw:' + (teacher ? 't' : 's') + ':';
+  keys.forEach((k, i) => { const e = memoGet(pre + k, 30000); if (e !== undefined) out[i] = e; else miss.push(i); });
+  if (miss.length) { const r = await pipeline(miss.map(i => ['HMGET', 'mf:acc:' + keys[i], teacher ? 'eq' : 'aw', 'eq'])); miss.forEach((i, j) => { out[i] = memoSet(pre + keys[i], r[j]); }); }
+  return out;
+}
 const eqOf = (j, g, teacher) => { if (!teacher && g && g.cmp && g.cmp.titles === false) return { t: '', f: '' }; try { return cleanEq(JSON.parse(j || '{}')); } catch (e) { return { t: '', f: '' }; } };
 module.exports = async (req, res) => {
   if (req.method !== 'POST') return send(res, 405, { error: 'method' });
@@ -35,7 +42,7 @@ module.exports = async (req, res) => {
       }
       const hide = new Set(teacher ? [] : g.boardHide || []), R = allBoard(data, by, !!season, base, hide), top = teacher ? 600 : conf.top, pos = R.findIndex(x => x.k === aid) + 1;
       const shown = R.slice(0, top); if (pos > top) shown.push(R[pos - 1]);
-      const aw = await pipeline(shown.map(x => ['HMGET', 'mf:acc:' + x.k, teacher ? 'eq' : 'aw', 'eq']));
+      const aw = await awEq(shown.map(x => x.k), teacher);
       const names = teacher ? 'full' : conf.names, list = shown.map((x, i) => { let ic = '', at = ''; const q = eqOf(aw[i] && aw[i][1], g, teacher); if (!teacher) try { const a = JSON.parse((aw[i] && aw[i][0]) || '[]')[0]; if (a) { ic = a.ic; at = a.t; } } catch (e) { } return { et: q.t, ef: q.f, i: R.indexOf(x) + 1, n: boardName(x.n, names), c: teacher || conf.cls ? x.c : '', p: x.p, m: x.m, s: x.s, v: x.v, pct: x.pct, sp: x.sp, me: x.k === aid, ic, at, k: teacher ? x.k : undefined }; });
       const near = pos > 1 ? { n: boardName(R[pos - 2].n, names), gap: Math.max(0.1, Math.ceil((R[pos - 2].v - R[pos - 1].v) * 10) / 10), i: pos - 1 } : null;
       return send(res, 200, { ok: true, view, title: conf.title, motto: conf.motto, by, on: !!conf.on, mode: season ? 'season' : 'all', season: sinfo, top, total: R.length, pos, near, list, hidden: !teacher && (g.boardHide || []).includes(aid), showCls: !!conf.cls, my: cls });
@@ -48,7 +55,7 @@ module.exports = async (req, res) => {
     const R = rankRows(L.filter(x => !hideSet.has(x.k)), c.boardBy, !!season, season ? await seasonBase() : null);
     const top = BOARD_TOP[c.board] || 5, pos = R.findIndex(x => x.k === aid) + 1;
     const shown = R.slice(0, top); if (pos > top) shown.push(R[pos - 1]);
-    const aw = await pipeline(shown.map(x => ['HMGET', 'mf:acc:' + x.k, 'aw', 'eq']));
+    const aw = await awEq(shown.map(x => x.k), false);
     const row = (x, i) => { let ic = '', at = ''; const q = eqOf(aw[i] && aw[i][1], g, false); try { const a = JSON.parse((aw[i] && aw[i][0]) || '[]')[0]; if (a) { ic = a.ic; at = a.t; } } catch (e) { } return { et: q.t, ef: q.f, i: R.indexOf(x) + 1, n: boardName(x.n, c.boardNames), p: x.p, m: x.m, s: x.s, v: x.v, pct: x.pct, sp: x.sp, me: x.k === aid, ic, at }; };
     const list = shown.map(row), me = pos ? list.find(x => x.me) : null;
     const near = pos > 1 ? { n: boardName(R[pos - 2].n, c.boardNames), gap: Math.max(0.1, Math.ceil((R[pos - 2].v - R[pos - 1].v) * 10) / 10), i: pos - 1 } : null;

@@ -6330,7 +6330,7 @@ const Dash={
   const j=await Online.api('board?cls='+encodeURIComponent(S.scope),undefined,S.key);
   if(!j.ok)return{ok:false,error:j.error||'server'};
   S.classes=j.classes||[];S.cfg=j.cfg||{};S.user=j.user||S.user;RepCfg.rep=S.cfg.rep||{};Ctl.logo(S.cfg);S.skew=(j.now||Date.now())-Date.now();
-  S.rows=(j.students||[]).map(s=>{try{return this.mkRow(s)}catch(e){return this.mkRow(Object.assign({},s,{code:''}))}}).filter(Boolean);S.cl=this.analyse(S.rows);S.cache={};S.sf={};S.full={};S.dets={};S.ca={};S.at=Date.now();
+  S.rows=(j.students||[]).map(s=>{try{return this.mkRow(s)}catch(e){return this.mkRow(Object.assign({},s,{code:''}))}}).filter(Boolean);S.cl=this.analyse(S.rows);S.bs=j.bs||{};S.wkinfo=j.wk||null;S.cache={};S.sf={};S.full={};S.dets={};S.ca={};S.at=Date.now();
   return{ok:true}},
  async detail(r){const S=this.S;if(!r.det)return null;if(S.cache[r.k]!==undefined)return S.cache[r.k];
   const j=await Online.api('report?aid='+encodeURIComponent(r.k),undefined,S.key);S.cache[r.k]=j.ok?j.detail:null;return S.cache[r.k]},
@@ -6343,11 +6343,15 @@ const Dash={
  async open(key,quiet){this.inject();const S=this.S;S.key=key;S.q='';S.sort='pos';S.asc=true;
   const r=await this.load();if(!r.ok)return r;
   const d=this.root();d.hidden=false;document.body.classList.add('dash-on');this.show('class');
-  clearInterval(this.ti);this.ti=setInterval(()=>this.tick(),20000);return r},
- /* every 20 s: new data (who is writing now, new results); the class page is redrawn unless the teacher is typing */
+  clearInterval(this.ti);this.ti=setInterval(()=>this.tick(),30000);return r},
+ /* every 30 s: new data (who is writing now, new results). The class page is redrawn unless the teacher is typing in a text field
+    (a sort menu or a tick box that still has the focus no longer stops the refresh). When the honour boards window is open it takes the same data: one request serves both. */
  async tick(){const d=$('#dash');if(!d||d.hidden||document.visibilityState!=='visible'){return}
-  const r=await this.load();if(!r.ok){if(r.error==='login'){this.close();Online.teacherForget();Online.teacherAsk(Online.why.login)}return}if(this.S.view!=='class'||$('.dh-modal',d))return;
-  const a=document.activeElement;if(a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName))return;
+  const hub=!!($('#hbBody')&&this.HB&&this.HB.pull);
+  const r=await this.load();if(!r.ok){if(r.error==='login'){this.close();Online.teacherForget();Online.teacherAsk(Online.why.login)}return}
+  if(hub){try{this.HB.pull()}catch(e){}return}
+  if(this.S.view!=='class'||$('.dh-modal',d))return;
+  const a=document.activeElement;if(a&&a.matches&&a.matches('textarea,input:not([type=checkbox]):not([type=radio]):not([type=button])'))return;
   const y=d.scrollTop;this.classView(d);d.scrollTop=y},
  show(v,k){const S=this.S;S.view=v;if(v==='student'&&k!=null)S.cur=k;const d=this.root();d.scrollTop=0;if(v==='class')this.classView(d);else this.studentView(d)},
  sorted(base){const S=this.S,A=S.cl,q=Board.key(S.q||'');let a=(base||A.by).filter(r=>!q||Board.key(r.name).includes(q)||(r.phone||'').includes(q));
@@ -7702,10 +7706,10 @@ Object.assign(Dash,{
     H.tab==='team'?await paintTeam():await paintAll()};
    $$('[data-hbt]',m).forEach(b=>b.onclick=()=>{H.tab=b.dataset.hbt;msg('');paint()});
    $('#hbCl',m).onclick=()=>this.modal('');
-   /* while the window stays open the boards follow the students: every half minute the results are fetched again and drawn quietly (never while the teacher is typing in a field) */
-   clearTimeout(H.rt);const tick=async()=>{if(!m.isConnected)return;const ae=document.activeElement;
-    if(!document.hidden&&['cls','team','all','wk'].includes(H.tab)&&!(ae&&m.contains(ae)&&/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName))){const t=H.tab;if(await loadRows()&&m.isConnected&&H.tab===t){H.team={};H.all={};await paint()}}
-    if(m.isConnected)H.rt=setTimeout(tick,30000)};H.rt=setTimeout(tick,30000);
+   /* the dashboard's half-minute refresh hands over the new results (no request of its own); the team / school boards are asked for again at most once a minute; never while the teacher is typing */
+   H.tt=Date.now();H.pull=()=>{if(!m.isConnected)return;const ae=document.activeElement;if(ae&&m.contains(ae)&&/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName))return;
+    if(!['cls','team','all','wk'].includes(H.tab))return;H.rows=S.rows;H.bs=S.bs||H.bs;H.wkinfo=S.wkinfo||H.wkinfo;
+    if(H.tab==='team'||H.tab==='all'){if(Date.now()-H.tt<60000)return;H.tt=Date.now();H.team={};H.all={}}paint()};
    H.rows=null;paint()})}
 });
 
@@ -8206,8 +8210,10 @@ const Honor={
  async loadV(view,force){const a=Online.acct();if(!a)return null;const k=view+(this.hasSeason()?this.mode:'all'),o=this.d[k];
   if(!force&&o&&Date.now()-o.at<60000)return o.r;
   const r=await Online.api('rank',{aid:a.aid,sk:a.sk,view,mode:this.hasSeason()&&this.mode==='season'?'season':'all'});if(!r||!r.ok)return o?o.r:r;r.view=view;this.d[k]={at:Date.now(),r};return r},
- /* a sync has just carried new points to the server (he solved something, or the teacher opened a planet): forget the old boards and redraw the open one / the small cards and the header button */
- fresh(){if(!this.on())return;this.d={};clearTimeout(this.ft);this.ft=setTimeout(()=>{if(document.hidden)return;if($('#hnHall')){try{this.draw()}catch(e){}}else this.peek()},700)},
+ /* a sync has just carried new points to the server (he solved something, or the teacher opened a planet) */
+ fresh(){if(!this.on())return;let t=0;try{t=Score.total()}catch(e){}if(t===this.lt)return;this.lt=t;Object.values(this.d).forEach(e=>{e.at=Math.min(e.at,Date.now()-61000)});   // only when his points really changed: what was fetched becomes too old to reuse (the next look fetches anew) without asking for anything now
+  if(!$('#hnHall'))return;clearTimeout(this.ft);const wait=Math.max(1000,25000-(Date.now()-(this.fa||0)));   // open: redrawn at most once every 25 seconds
+  this.ft=setTimeout(()=>{if(document.hidden||!$('#hnHall'))return;this.fa=Date.now();try{this.draw()}catch(e){}},wait)},
  /* the header button shows the current position */
  paintBtn(){const b=$('#rkBtn');if(!b)return;const on=this.on();b.hidden=!on;if(!on){this.paintMini();return}
   const r=(this.d[this.key()]||{}).r;const s=$('span',b);if(s)s.textContent=this.cOn()&&r&&r.pos?'المركز '+AR(r.pos):'الترتيب';

@@ -1,5 +1,5 @@
 'use strict';
-const { redis, pipeline, send, body, parseCode, nameKey, cfg, eff, same, parseCR, newCR, parseCX, nextWeek, weekGain, cleanEq } = require('./_lib');
+const { redis, pipeline, send, body, parseCode, nameKey, cfg, eff, same, parseCR, newCR, parseCX, nextWeek, weekGain, cleanEq, memoClear } = require('./_lib');
 const MAX_SNAP = 250000, MAX_DETAIL = 40000;
 /* the student's page calls this: a heartbeat (who is writing now), and the progress snapshot + result code + detailed report when something changed */
 module.exports = async (req, res) => {
@@ -43,7 +43,7 @@ module.exports = async (req, res) => {
     else if ((cr ? cr.v : 0) !== Math.floor(+b.crv || 0)) extra.cr = cr;
     if ((+cxv0 || 0) !== Math.floor(+b.cxv || 0)) extra.cx = { v: +cxv0 || 0, list: parseCX(cx0) };   // the extra certificates the teacher gave: sent whenever the student's copy is not the current version
     if (set.length) cmds.push(['HSET', 'mf:acc:' + aid].concat(set));
-    await pipeline(cmds);
+    await pipeline(cmds); memoClear('cls:' + cls); memoClear('cd'); memoClear('aw:');
     let awards = []; try { awards = aw ? JSON.parse(aw) : []; } catch (e) { awards = []; }
     const ef = eff(await cfg(), cls); let wk = null;
     if (ef.wk) {   // the weekly class goal: this student's share (correct answers since he joined it, capped) and the whole class's total

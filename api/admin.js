@@ -1,6 +1,6 @@
 'use strict';
 const crypto = require('crypto');
-const { redis, pipeline, send, deny, body, classes, h2o, hashPw, cfg, saveCfg, normPhone, normName, aidOf, classRows, rankRows, seasonBase, classData, teamBoard, allBoard, parseCR, newCR, cleanCRs, cleanCRd, parseCX, MAX_CX } = require('./_lib');
+const { redis, pipeline, send, deny, body, classes, h2o, hashPw, memoClear, cfg, saveCfg, normPhone, normName, aidOf, classRows, rankRows, seasonBase, classData, teamBoard, allBoard, parseCR, newCR, cleanCRs, cleanCRd, parseCX, MAX_CX } = require('./_lib');
 const err = e => ({ code: e.code === 'no_db' ? 503 : 500, o: { error: e.code === 'no_db' ? 'no_db' : 'server' } });
 
 /* delete one student and everything stored about him */
@@ -57,7 +57,7 @@ async function rename(b, res) {
 module.exports = async (req, res) => {
   if (req.method !== 'POST') return send(res, 405, { error: 'method' });
   if (await deny(req, res)) return;
-  const b = await body(req), aid = String(b.aid || '').slice(0, 200), op = b.op;
+  const b = await body(req), aid = String(b.aid || '').slice(0, 200), op = b.op; memoClear();
   try {
     if (op === 'rename') return rename(b, res);
     if (op === 'addclass' || op === 'delclass') {

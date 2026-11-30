@@ -218,8 +218,16 @@ function nextWeek(prev, pts, now) {
   else if (wi !== W) { lw = wi === W - 1 ? Math.max(0, (wl || 0) - (wb || 0)) : 0; wb = wl || 0; wi = W; }
   return { wi: W, wb: Math.min(wb, pts), wl: pts, lw };
 }
+/* a short memory inside the running function: many students of one class asking for the board at the same moment share one read of the database
+   (a few seconds old at most; whatever writes results or settings on this instance clears it at once, so it never hides a change made here) */
+const MEMO = new Map();
+function memoGet(k, ttl) { const e = MEMO.get(k); return e && Date.now() - e.at < ttl ? e.v : undefined; }
+function memoSet(k, v) { if (MEMO.size > 600) MEMO.clear(); MEMO.set(k, { at: Date.now(), v }); return v; }
+function memoClear(prefix) { if (!prefix) return MEMO.clear(); for (const k of [...MEMO.keys()]) if (k.startsWith(prefix)) MEMO.delete(k); }
+async function memoed(k, ttl, fn) { const v = memoGet(k, ttl); return v !== undefined ? v : memoSet(k, await fn()); }
 /* every student of one class that has sent a valid result code */
-async function classRows(cls) {
+async function classRows(cls) { return memoed('cls:' + cls, 10000, () => classRows0(cls)); }
+async function classRows0(cls) {
   const rows = h2o((await redis(['HGETALL', 'mf:cls:' + cls])) || []), L = [];
   Object.keys(rows).forEach(k => { let r = {}; try { r = JSON.parse(rows[k]); } catch (e) { } const x = r.c ? parseCode(r.c) : null; if (x) L.push(Object.assign({ k, n: r.n || x.name, p: x.pts, m: x.max, s: x.stars, a: x.n ? x.c / x.n : 0 }, weekGain(r))); });
   return L;
@@ -231,7 +239,8 @@ function rankRows(L, by, season, base) {
   return R;
 }
 /* every class with its students that have sent a result: [{c, enr (registered), L}] */
-async function classData() {
+async function classData() { return memoed('cd', 10000, classData0); }
+async function classData0() {
   const out = [];
   for (const c of await classes()) {
     const rows = h2o((await redis(['HGETALL', 'mf:cls:' + c])) || []), L = [];
@@ -258,10 +267,10 @@ function teamBoard(data, by, season, base, min) {
 function allBoard(data, by, season, base, hide) {
   return rankRows([].concat(...data.map(d => d.L.filter(x => !hide.has(x.k)))), by, season, base);
 }
-async function seasonBase() { return h2o((await redis(['HGETALL', 'mf:bs'])) || []); }
+async function seasonBase() { return memoed('bs', 15000, async () => h2o((await redis(['HGETALL', 'mf:bs'])) || [])); }
 async function saveCfg(c) { await redis(['SET', 'mf:cfg', JSON.stringify(c)]); cfgCache = { at: Date.now(), v: c }; return c; }
 /* a rate limit: true when this key has been hit more than max times in 10 minutes */
 async function limited(key, max) { const n = await redis(['INCR', key]); await redis(['EXPIRE', key, '600']); return n > max; }
 const qs = (req, k) => (req.query && req.query[k]) || new URL(req.url, 'http://x').searchParams.get(k);
 const ip = req => String(req.headers['x-forwarded-for'] || '').split(',')[0].trim().slice(0, 45) || 'x';
-module.exports = { cleanEq, weekId, weekStart, weekGain, nextWeek, hbOf, cleanHB, classData, teamBoard, allBoard, TEAM_BY, ALL_BY, cleanCRs, cleanCRd, parseCR, newCR, parseCX, MAX_CX, parseCode, nameKey, normCls, redis, pipeline, h2o, normPhone, intlPhone, normName, classes, aidOf, DEFAULT_CLASSES, dbConf, body, send, deny, qs, hashPw, checkPw, userKey, same, newToken, cfg, cleanCfg, saveCfg, eff, limited, ip, TOKEN_TTL, classRows, rankRows, boardName, seasonBase, BOARD_TOP };
+module.exports = { memoGet, memoSet, memoClear, cleanEq, weekId, weekStart, weekGain, nextWeek, hbOf, cleanHB, classData, teamBoard, allBoard, TEAM_BY, ALL_BY, cleanCRs, cleanCRd, parseCR, newCR, parseCX, MAX_CX, parseCode, nameKey, normCls, redis, pipeline, h2o, normPhone, intlPhone, normName, classes, aidOf, DEFAULT_CLASSES, dbConf, body, send, deny, qs, hashPw, checkPw, userKey, same, newToken, cfg, cleanCfg, saveCfg, eff, limited, ip, TOKEN_TTL, classRows, rankRows, boardName, seasonBase, BOARD_TOP };
